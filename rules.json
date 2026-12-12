@@ -1,0 +1,7 @@
+{
+ "v": 1,
+ "note": "Waar Drivr vaste flitsers en trajectcontroles mag tonen. Niet in de lijst = geen flitsers (veilige kant). Zie docs/waarschuwingen-wetgeving.md in de app-repo.",
+ "cameras": ["nl", "be", "lu", "es", "it", "uk", "ie", "pl", "dk", "se", "no", "fi", "pt", "pt-20", "cz", "us"],
+ "zones": ["fr"],
+ "zone_radius_m": 2000
+}
