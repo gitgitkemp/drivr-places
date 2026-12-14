@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      max-parallel: 4           # rustig voor de servers van Geofabrik
+      max-parallel: 2           # rustig voor de servers van Geofabrik
       matrix:
         region: ${{ fromJSON(needs.plan.outputs.regions) }}
     steps:
@@ -64,7 +64,7 @@ jobs:
           n=0
           for path in ${{ matrix.region.pbf }}; do
             n=$((n+1))
-            curl -fsSL --retry 8 --retry-all-errors --retry-delay 45 -o osm/raw.pbf "https://download.geofabrik.de/$path-latest.osm.pbf"
+            curl -fsSL --retry 20 --retry-all-errors --retry-delay 90 -o osm/raw.pbf "https://download.geofabrik.de/$path-latest.osm.pbf"
             osmium tags-filter osm/raw.pbf \
               n/highway=speed_camera n/railway=level_crossing n/hazard=school_zone \
               nw/amenity=school,kindergarten,fuel,charging_station,parking,car_wash,fast_food \
@@ -114,7 +114,8 @@ jobs:
 
   deploy:
     needs: merge
-    if: ${{ inputs.only == '' || inputs.only == null }}
+    # Ook publiceren als een paar regio's mislukten (Geofabrik weigert soms even): de rest is gewoon goed
+    if: ${{ !cancelled() && needs.merge.result == 'success' && (inputs.only == '' || inputs.only == null) }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
