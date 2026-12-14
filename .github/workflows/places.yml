@@ -11,9 +11,18 @@ on:
         description: "Alleen deze regio's (komma's, bijv. lu,nl) en niets publiceren; leeg = alles"
         required: false
         default: ""
+      reuse:
+        description: "Regio's hergebruiken uit eerdere runs (run-id's met komma's); die worden niet opnieuw gemaakt"
+        required: false
+        default: ""
+      merge_only:
+        description: "Alleen samenvoegen en publiceren wat de hergebruikte runs hebben (niets nieuw maken)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -31,17 +40,29 @@ jobs:
       - id: p
         env:
           ONLY: ${{ inputs.only }}
+          REUSE: ${{ inputs.reuse }}
+          MERGE_ONLY: ${{ inputs.merge_only }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os
+          import json, os, subprocess
           cfg = json.load(open("regions.json"))
           only = [x.strip() for x in os.environ.get("ONLY", "").split(",") if x.strip()]
-          regions = [{"id": r["id"], "pbf": " ".join(r["pbf"])} for r in cfg["regions"] if not only or r["id"] in only]
+          have = set()
+          for run in [x.strip() for x in os.environ.get("REUSE", "").split(",") if x.strip()]:
+              out = subprocess.run(["gh", "api", "--paginate", f"repos/${{ github.repository }}/actions/runs/{run}/artifacts?per_page=100",
+                                    "-q", ".artifacts[]|select(.expired==false)|.name"], capture_output=True, text=True, check=True).stdout
+              have |= {n.removeprefix("places-") for n in out.split()}
+          regions = [{"id": r["id"], "pbf": " ".join(r["pbf"])} for r in cfg["regions"]
+                     if (not only or r["id"] in only) and r["id"] not in have]
+          if os.environ.get("MERGE_ONLY") == "true":
+              regions = []
           print("regions=" + json.dumps(regions))
           PY
 
   region:
     needs: plan
+    if: ${{ needs.plan.outputs.regions != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -90,7 +111,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Regio's uit eerdere runs
+        if: ${{ inputs.reuse != '' && inputs.reuse != null }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSE: ${{ inputs.reuse }}
+        run: |
+          mkdir -p dl
+          for run in ${REUSE//,/ }; do
+            gh run download "$run" -R "${{ github.repository }}" -p 'places-*' -D "old/$run" || true
+            find "old/$run" -name '*.tgz' -exec mv -f {} dl/ \;
+          done
+          ls dl | wc -l
       - uses: actions/download-artifact@v4
+        if: ${{ needs.plan.outputs.regions != '[]' }}
         with:
           pattern: places-*
           merge-multiple: true
