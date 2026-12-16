@@ -19,9 +19,13 @@ on:
         description: "Alleen samenvoegen en publiceren wat de hergebruikte runs hebben (niets nieuw maken)"
         type: boolean
         default: false
+      missing_only:
+        description: "Alleen regio's maken die nog niet in de voorraad staan"
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write            # voor de voorraad (release "voorraad") met de laatste goede versie per regio
   actions: read
   pages: write
   id-token: write
@@ -42,6 +46,7 @@ jobs:
           ONLY: ${{ inputs.only }}
           REUSE: ${{ inputs.reuse }}
           MERGE_ONLY: ${{ inputs.merge_only }}
+          MISSING_ONLY: ${{ inputs.missing_only }}
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
@@ -53,6 +58,10 @@ jobs:
               out = subprocess.run(["gh", "api", "--paginate", f"repos/${{ github.repository }}/actions/runs/{run}/artifacts?per_page=100",
                                     "-q", ".artifacts[]|select(.expired==false)|.name"], capture_output=True, text=True, check=True).stdout
               have |= {n.removeprefix("places-") for n in out.split()}
+          if os.environ.get("MISSING_ONLY") == "true":
+              out = subprocess.run(["gh", "release", "view", "voorraad", "-R", "${{ github.repository }}",
+                                    "--json", "assets", "-q", ".assets[].name"], capture_output=True, text=True, check=True).stdout
+              have |= {n.removeprefix("places-").removesuffix(".tgz") for n in out.split()}
           regions = [{"id": r["id"], "pbf": " ".join(r["pbf"])} for r in cfg["regions"]
                      if (not only or r["id"] in only) and r["id"] not in have]
           if os.environ.get("MERGE_ONLY") == "true":
@@ -130,10 +139,26 @@ jobs:
           merge-multiple: true
           path: dl
       - name: Samenvoegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
         run: |
           python3 make_places.py --selftest
-          mkdir -p parts site
-          for f in dl/*.tgz; do tar -xzf "$f" -C parts; done
+          mkdir -p parts site dl voorraad
+          # Een regio die nu niet lukte, houdt zijn laatste goede versie uit de voorraad.
+          gh release view voorraad -R "$R" >/dev/null 2>&1 || gh release create voorraad -R "$R" --title "Voorraad" --notes "Laatste goede versie per regio. Wordt door de workflow bijgewerkt. Data: OpenStreetMap-bijdragers, ODbL."
+          if [ "$(gh release view voorraad -R "$R" --json assets -q '.assets|length')" -gt 0 ]; then
+            gh release download voorraad -R "$R" -p 'places-*.tgz' -D voorraad
+          fi
+          shopt -s nullglob
+          nieuw=(dl/*.tgz)
+          if [ ${#nieuw[@]} -gt 0 ]; then
+            cp -f "${nieuw[@]}" voorraad/
+            [ -n "${{ inputs.only }}" ] || gh release upload voorraad -R "$R" --clobber "${nieuw[@]}"
+          fi
+          for f in voorraad/*.tgz; do tar -xzf "$f" -C parts; done
+          # Nooit een site publiceren zonder Nederland
+          [ -d parts/nl ] || { echo "::error::Nederland ontbreekt"; exit 1; }
           python3 make_places.py merge site regions.json parts
           cp rules.json README.md site/
           printf '<!doctype html><meta charset="utf-8"><title>Drivr plaatsen</title><p>Waarschuwingen en minimap-iconen voor de Drivr-app. Data: &copy; OpenStreetMap-bijdragers, ODbL.</p>' > site/index.html
