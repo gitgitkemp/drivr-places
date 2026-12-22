@@ -161,6 +161,8 @@ jobs:
           [ -d parts/nl ] || { echo "::error::Nederland ontbreekt"; exit 1; }
           python3 make_places.py merge site regions.json parts
           cp rules.json README.md site/
+          # Schoolvakanties: lukt dat even niet, dan de vorige versie houden
+          python3 make_holidays.py site/holidays.json || curl -fsSL -o site/holidays.json "https://gitgitkemp.github.io/drivr-places/holidays.json" || rm -f site/holidays.json
           printf '<!doctype html><meta charset="utf-8"><title>Drivr plaatsen</title><p>Waarschuwingen en minimap-iconen voor de Drivr-app. Data: &copy; OpenStreetMap-bijdragers, ODbL.</p>' > site/index.html
           size=$(du -sm --apparent-size site | cut -f1)
           echo "Totaal: ${size} MB"
